@@ -759,15 +759,46 @@ class RunHistory(Mapping[RunKey, RunValue]):
         -------
         cost_per_inst: Dict<instance name<str>, cost<float>>
         """
-        runs_ = self.get_runs_for_config(config, only_max_observed_budget=True)
-        cost_per_inst = {}  # type: Dict[str, List[float]]
-        for inst, seed, budget in runs_:
-            cost_per_inst[inst] = cost_per_inst.get(inst, [])
-            rkey = RunKey(self.config_ids[config], inst, seed, budget)
-            vkey = self.data[rkey]
-            cost_per_inst[inst].append(vkey.cost)
-        cost_per_inst = dict([(inst, np.mean(costs)) for inst, costs in cost_per_inst.items()])
-        return cost_per_inst
+        config_id = self.config_ids.get(config)
+        if config_id is None:
+            return {}
+    
+        # Get all runs for this config, using only max observed budget
+        runs = self.get_runs_for_config(config, only_max_observed_budget=True)
+    
+        # Group costs by instance
+        instance_costs = {}  # type: Dict[str, List[List[float]]]
+    
+        for instance, seed, budget in runs:
+            # Skip if instance is None
+            if instance is None:
+                continue
+            
+            key = RunKey(config_id, instance, seed, budget)
+            if key in self.data:
+                cost = self.data[key].cost
+            
+                # Convert cost to list format for consistent handling
+                if self.num_obj == 1:
+                    cost_list = [cost]
+                else:
+                    cost_list = cost
+            
+                if instance not in instance_costs:
+                    instance_costs[instance] = []
+                instance_costs[instance].append(cost_list)
+    
+        # Calculate average cost per instance across seeds
+        result = {}  # type: Dict[str, List[float]]
+        for instance, cost_lists in instance_costs.items():
+            if cost_lists:
+                # Convert to numpy array for easier averaging
+                costs_array = np.array(cost_lists)
+                # Average across seeds (axis=0)
+                avg_costs = np.mean(costs_array, axis=0)
+                result[instance] = avg_costs.tolist()
+    
+        return result
 
     def get_runs_for_config(self, config: Configuration, only_max_observed_budget: bool) -> List[InstSeedBudgetKey]:
         """Return all runs (instance seed pairs) for a configuration.
