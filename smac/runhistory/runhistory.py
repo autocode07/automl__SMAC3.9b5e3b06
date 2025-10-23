@@ -257,30 +257,6 @@ class RunHistory(Mapping[RunKey, RunValue]):
                 "please see the error above.\nRunKey: %s\nRunValue %s" % (key, str(obj), type(obj), runkey, runvalue)
             ) from e
 
-    def _update_objective_bounds(self) -> None:
-        """Update the objective bounds based on the data in the runhistory."""
-        all_costs = []
-        for (costs, _, status, _, _, _) in self.data.values():
-            if status == StatusType.SUCCESS:
-                if not isinstance(costs, Iterable):
-                    costs = [costs]
-
-                assert len(costs) == self.num_obj
-                all_costs.append(costs)
-
-        all_costs = np.array(all_costs, dtype=float)  # type: ignore[assignment]
-
-        if len(all_costs) == 0:
-            self.objective_bounds = [(np.inf, -np.inf)] * self.num_obj
-            return
-
-        min_values = np.min(all_costs, axis=0)
-        max_values = np.max(all_costs, axis=0)
-
-        self.objective_bounds = []
-        for min_v, max_v in zip(min_values, max_values):
-            self.objective_bounds += [(min_v, max_v)]
-
     def _add(self, k: RunKey, v: RunValue, status: StatusType, origin: DataOrigin) -> None:
         """
         Actual function to add new entry to data structures.
@@ -553,34 +529,6 @@ class RunHistory(Mapping[RunKey, RunValue]):
             assert type(cost) == list
             # We have to normalize the costs here
             costs = normalize_costs(cost, self.objective_bounds)
-            return float(np.mean(costs))
-
-        assert type(cost) == float
-        return float(cost)
-
-    def get_min_cost(self, config: Configuration) -> float:
-        """Returns the lowest empirical cost for a configuration, across all runs (budgets)
-
-        See the class docstring for how the costs are computed. The costs are not re-computed,
-        but are read from cache.
-
-        Parameters
-        ----------
-        config: Configuration
-
-        Returns
-        -------
-        min_cost: float
-            Computed cost for configuration
-        """
-        config_id = self.config_ids.get(config)
-        cost = self._min_cost_per_config.get(config_id, np.nan)  # type: ignore[arg-type] # noqa F821
-
-        if self.num_obj > 1:
-            assert type(cost) == list
-            costs = normalize_costs(cost, self.objective_bounds)
-
-            # Note: We have to mean here because we already got the min cost
             return float(np.mean(costs))
 
         assert type(cost) == float
@@ -952,41 +900,3 @@ class RunHistory(Mapping[RunKey, RunValue]):
         new_runhistory = RunHistory()
         new_runhistory.load_json(fn, cs)
         self.update(runhistory=new_runhistory, origin=origin)
-
-    def update(
-        self,
-        runhistory: "RunHistory",
-        origin: DataOrigin = DataOrigin.EXTERNAL_SAME_INSTANCES,
-    ) -> None:
-        """Updates the current runhistory by adding new runs from a RunHistory.
-
-        Parameters
-        ----------
-        runhistory: RunHistory
-            Runhistory with additional data to be added to self
-        origin: DataOrigin
-            If set to ``INTERNAL`` or ``EXTERNAL_FULL`` the data will be
-            added to the internal data structure self._configid_to_inst_seed_budget
-            and be available :meth:`through get_runs_for_config`.
-        """
-        # Configurations might be already known, but by a different ID. This
-        # does not matter here because the add() method handles this
-        # correctly by assigning an ID to unknown configurations and re-using
-        #  the ID
-        for key, value in runhistory.data.items():
-            config_id, instance_id, seed, budget = key
-            cost, time, status, start, end, additional_info = value
-            config = runhistory.ids_config[config_id]
-            self.add(
-                config=config,
-                cost=cost,
-                time=time,
-                status=status,
-                instance_id=instance_id,
-                starttime=start,
-                endtime=end,
-                seed=seed,
-                budget=budget,
-                additional_info=additional_info,
-                origin=origin,
-            )
